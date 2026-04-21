@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Advanced Local PDF Merger & Editor</title>
+    
+    <script src="https://unpkg.com/pdf-lib/dist/pdf-lib.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>
+    
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.5.13/cropper.min.css" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.5.13/cropper.min.js"></script>
+
+    <script>
+        // Set up PDF.js worker
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    </script>
+
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            max-width: 900px;
+            margin: 30px auto;
+            padding: 20px;
+            background-color: #f3f4f6;
+            color: #1f2937;
+        }
+        h1 { text-align: center; }
+        
+        .controls {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            justify-content: center;
+            align-items: center;
+        }
+        
+        input[type="text"] {
+            padding: 10px;
+            border: 1px solid #d1d5db;
+            border-radius: 6px;
+            font-size: 16px;
+            width: 250px;
+        }
+
+        #drop-zone {
+            border: 2px dashed #9ca3af;
+            border-radius: 8px;
+            padding: 30px;
+            text-align: center;
+            background-color: #ffffff;
+            cursor: pointer;
+            transition: all 0.2s;
+            margin-bottom: 20px;
+        }
+        #drop-zone.dragover { background-color: #eff6ff; border-color: #3b82f6; }
+
+        #page-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+            gap: 15px;
+            min-height: 100px;
+            padding: 15px;
+            background: #e5e7eb;
+            border-radius: 8px;
+        }
+
+        .page-card {
+            background: white;
+            border-radius: 6px;
+            padding: 10px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+            position: relative;
+            cursor: grab;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .page-card:active { cursor: grabbing; }
+        
+        .preview-container {
+            width: 100%;
+            height: 200px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            margin-bottom: 10px;
+            background: #f9fafb;
+        }
+
+        canvas, img.preview-img {
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            transition: transform 0.3s ease;
+        }
+
+        .card-actions {
+            display: flex;
+            gap: 5px;
+            width: 100%;
+        }
+
+        .btn-action {
+            flex: 1;
+            padding: 6px 2px;
+            font-size: 12px;
+            font-weight: bold;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            color: white;
+        }
+        .btn-crop { background-color: #10b981; }
+        .btn-crop:hover { background-color: #059669; }
+        .btn-rotate { background-color: #f59e0b; }
+        .btn-rotate:hover { background-color: #d97706; }
+        .btn-delete { background-color: #ef4444; }
+        .btn-delete:hover { background-color: #dc2626; }
+
+        .primary-btn {
+            display: block;
+            width: 100%;
+            padding: 15px;
+            margin-top: 20px;
+            background-color: #2563eb;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            font-size: 18px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+        .primary-btn:hover { background-color: #1d4ed8; }
+        .primary-btn:disabled { background-color: #9ca3af; cursor: not-allowed; }
+        
+        #status { margin-top: 15px; text-align: center; font-weight: bold; }
+
+        /* Crop Modal Styles */
+        #crop-modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.85);
+            z-index: 1000;
+            padding: 30px;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        #crop-container {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            width: 90%;
+            max-width: 800px;
+            height: 80vh;
+            display: flex;
+            flex-direction: column;
+        }
+        .img-container {
+            flex-grow: 1;
+            overflow: hidden;
+            min-height: 0;
+            background-color: #e5e7eb;
+        }
+        .img-container img {
+            max-width: 100%;
+            display: block;
+        }
+        .modal-actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 20px;
+            justify-content: flex-end;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Advanced Local PDF Editor</h1>
+    
+    <div class="controls">
+        <label for="filename"><strong>Output Name:</strong></label>
+        <input type="text" id="filename" value="merged_document.pdf">
+    </div>
+
+    <div id="drop-zone">
+        <p><strong>Drag & Drop PDFs or Images (JPG/PNG) here</strong></p>
+        <p style="font-size: 14px; color: #6b7280;">You can reorder, crop, rotate, or delete pages below.</p>
+    </div>
+    <input type="file" id="file-input" multiple accept="application/pdf, image/jpeg, image/png" style="display: none;">
+
+    <div id="page-grid"></div>
+
+    <button id="merge-btn" class="primary-btn" disabled>Merge & Download PDF</button>
+    <div id="status"></div>
+
+    <div id="crop-modal">
+        <div id="crop-container">
+            <div class="img-container">
+                <img id="crop-target">
+            </div>
+            <div class="modal-actions">
+                <button id="cancel-crop" class="btn-action btn-delete" style="padding: 10px 20px; font-size: 16px; flex: none;">Cancel</button>
+                <button id="apply-crop" class="btn-action btn-crop" style="padding: 10px 20px; font-size: 16px; flex: none;">Apply Crop</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+        const pageGrid = document.getElementById('page-grid');
+        const mergeBtn = document.getElementById('merge-btn');
+        const statusElement = document.getElementById('status');
+        const filenameInput = document.getElementById('filename');
+        const cropModal = document.getElementById('crop-modal');
+        const cropTarget = document.getElementById('crop-target');
+
+        let pageState = {};
+        let cropper = null;
+        let currentCropId = null;
+
+        new Sortable(pageGrid, { animation: 150, ghostClass: 'sortable-ghost' });
+
+        // --- Drag & Drop ---
+        dropZone.addEventListener('click', () => fileInput.click());
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            processFiles(e.dataTransfer.files);
+        });
+        fileInput.addEventListener('change', (e) => processFiles(e.target.files));
+
+        // --- Processing ---
+        async function processFiles(files) {
+            statusElement.textContent = "Processing files... please wait.";
+            mergeBtn.disabled = true;
+
+            for (let file of files) {
+                const arrayBuffer = await file.arrayBuffer();
+                if (file.type === 'application/pdf') {
+                    await extractPdfPages(arrayBuffer, file.name);
+                } else if (file.type.startsWith('image/')) {
+                    await processImage(file, arrayBuffer);
+                }
+            }
+            checkMergeButton();
+            statusElement.textContent = "";
+        }
+
+        async function extractPdfPages(arrayBuffer, filename) {
+            const pdf = await pdfjsLib.getDocument({ data: arrayBuffer.slice(0) }).promise;
+            for (let i = 1; i <= pdf.numPages; i++) {
+                const page = await pdf.getPage(i);
+                const viewport = page.getViewport({ scale: 0.5 }); 
+                const canvas = document.createElement('canvas');
+                const context = canvas.getContext('2d');
+                canvas.height = viewport.height; canvas.width = viewport.width;
+                await page.render({ canvasContext: context, viewport: viewport }).promise;
+
+                const id = 'page-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9);
+                pageState[id] = { type: 'pdf', sourceBuffer: arrayBuffer, pageIndex: i - 1, rotation: 0 };
+                createPageCard(id, canvas, `Page ${i}`);
+            }
+        }
+
+        async function processImage(file, arrayBuffer) {
+            const id = 'page-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9);
+            const blob = new Blob([arrayBuffer.slice(0)], { type: file.type });
+            const img = document.createElement('img');
+            img.src = URL.createObjectURL(blob);
+            img.className = 'preview-img';
+            pageState[id] = { type: 'image', fileType: file.type, sourceBuffer: arrayBuffer, rotation: 0 };
+            createPageCard(id, img, file.name);
+        }
+
+        // --- Card Creation ---
+        function createPageCard(id, visualElement, labelText) {
+            const card = document.createElement('div');
+            card.className = 'page-card';
+            card.id = id;
+
+            const previewContainer = document.createElement('div');
+            previewContainer.className = 'preview-container';
+            previewContainer.appendChild(visualElement);
+
+            const actions = document.createElement('div');
+            actions.className = 'card-actions';
+
+            const cropBtn = document.createElement('button');
+            cropBtn.className = 'btn-action btn-crop';
+            cropBtn.textContent = 'Crop';
+            // We still need to pass the CURRENT visual element into the crop modal
+            cropBtn.onclick = () => openCropModal(id, previewContainer.firstElementChild);
+
+            const rotateBtn = document.createElement('button');
+            rotateBtn.className = 'btn-action btn-rotate';
+            rotateBtn.textContent = 'Rotate';
+            rotateBtn.onclick = () => {
+                pageState[id].rotation = (pageState[id].rotation + 90) % 360;
+                
+                // BUG FIX: Look up the ACTIVE image in the container, instead of the old one
+                const currentVisual = previewContainer.firstElementChild;
+                if (currentVisual) {
+                    currentVisual.style.transform = `rotate(${pageState[id].rotation}deg)`;
+                }
+            };
+
+            const deleteBtn = document.createElement('button');
+            deleteBtn.className = 'btn-action btn-delete';
+            deleteBtn.textContent = 'Remove';
+            deleteBtn.onclick = () => {
+                card.remove(); delete pageState[id]; checkMergeButton();
+            };
+
+            actions.appendChild(cropBtn);
+            actions.appendChild(rotateBtn);
+            actions.appendChild(deleteBtn);
+            card.appendChild(previewContainer);
+            card.appendChild(actions);
+            pageGrid.appendChild(card);
+        }
+
+        // --- Cropping Logic ---
+        async function openCropModal(id, visualElement) {
+            currentCropId = id;
+            const data = pageState[id];
+            statusElement.textContent = "Loading crop engine...";
+
+            if (data.type === 'image') {
+                const blob = new Blob([data.sourceBuffer.slice(0)], { type: data.fileType });
+                cropTarget.src = URL.createObjectURL(blob);
+            } else if (data.type === 'pdf') {
+                const pdf = await pdfjsLib.getDocument({ data: data.sourceBuffer.slice(0) }).promise;
+                const page = await pdf.getPage(data.pageIndex + 1);
+                const viewport = page.getViewport({ scale: 2.0 }); 
+                const canvas = document.createElement('canvas');
+                canvas.width = viewport.width; canvas.height = viewport.height;
+                await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+                cropTarget.src = canvas.toDataURL('image/png');
+            }
+
+            statusElement.textContent = "";
+            cropModal.style.display = 'flex';
+
+            if (cropper) cropper.destroy();
+            cropper = new Cropper(cropTarget, {
+                viewMode: 1,
+                autoCropArea: 0.8,
+                background: false
+            });
+        }
+
+        document.getElementById('cancel-crop').addEventListener('click', () => {
+            cropModal.style.display = 'none';
+            if (cropper) cropper.destroy();
+        });
+
+        document.getElementById('apply-crop').addEventListener('click', () => {
+            if (!cropper || !currentCropId) return;
+
+            const canvas = cropper.getCroppedCanvas();
+            const data = pageState[currentCropId];
+
+            canvas.toBlob(async (blob) => {
+                const arrayBuffer = await blob.arrayBuffer();
+                
+                data.type = 'image';
+                data.fileType = 'image/png';
+                data.sourceBuffer = arrayBuffer;
+                data.rotation = 0; // Reset internal rotation state for the freshly cropped image
+
+                const card = document.getElementById(currentCropId);
+                const previewContainer = card.querySelector('.preview-container');
+                const newImg = document.createElement('img');
+                newImg.className = 'preview-img';
+                newImg.src = URL.createObjectURL(blob);
+                
+                // Replace the old visual element with the new one
+                previewContainer.innerHTML = '';
+                previewContainer.appendChild(newImg);
+
+                cropModal.style.display = 'none';
+                cropper.destroy();
+            }, 'image/png');
+        });
+
+        function checkMergeButton() {
+            mergeBtn.disabled = document.querySelectorAll('.page-card').length === 0;
+        }
+
+        // --- Merging Engine ---
+        mergeBtn.addEventListener('click', async () => {
+            try {
+                mergeBtn.disabled = true;
+                statusElement.textContent = "Generating PDF... please wait.";
+                
+                const { PDFDocument, degrees } = PDFLib;
+                const mergedPdf = await PDFDocument.create();
+                const pdfCache = new Map(); 
+                const cards = document.querySelectorAll('.page-card');
+
+                for (let card of cards) {
+                    const data = pageState[card.id];
+
+                    if (data.type === 'pdf') {
+                        let sourcePdf;
+                        if (pdfCache.has(data.sourceBuffer)) {
+                            sourcePdf = pdfCache.get(data.sourceBuffer);
+                        } else {
+                            sourcePdf = await PDFDocument.load(data.sourceBuffer.slice(0));
+                            pdfCache.set(data.sourceBuffer, sourcePdf);
+                        }
+                        const [copiedPage] = await mergedPdf.copyPages(sourcePdf, [data.pageIndex]);
+                        const currentRotation = copiedPage.getRotation().angle;
+                        copiedPage.setRotation(degrees(currentRotation + data.rotation));
+                        mergedPdf.addPage(copiedPage);
+
+                    } else if (data.type === 'image') {
+                        const bufferCopy = data.sourceBuffer.slice(0);
+                        let img = data.fileType === 'image/jpeg' ? 
+                            await mergedPdf.embedJpg(bufferCopy) : await mergedPdf.embedPng(bufferCopy);
+
+                        const page = mergedPdf.addPage([img.width, img.height]);
+                        page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+                        if (data.rotation !== 0) page.setRotation(degrees(data.rotation));
+                    }
+                }
+
+                const pdfBytes = await mergedPdf.save();
+                let finalName = filenameInput.value.trim();
+                if (!finalName.toLowerCase().endsWith('.pdf')) finalName += '.pdf';
+
+                const blob = new Blob([pdfBytes], { type: "application/pdf" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = finalName;
+                document.body.appendChild(a); a.click();
+                document.body.removeChild(a); URL.revokeObjectURL(url);
+                
+                statusElement.textContent = "Success! Document downloaded.";
+                statusElement.style.color = "#16a34a";
+
+            } catch (error) {
+                console.error(error);
+                statusElement.textContent = "An error occurred during merging. Check console.";
+                statusElement.style.color = "#dc2626";
+            } finally {
+                checkMergeButton();
+            }
+        });
+    </script>
+</body>
+</html>
